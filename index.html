@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glyph — Image to Font</title>
+<script src="https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#101019;--panel:#191925;--line:#303044;--muted:#a4a4b8;--accent:#9b83ff;--good:#74d6ae}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f3ff;font:15px/1.5 system-ui, sans-serif}main{max-width:1050px;margin:auto;padding:36px 20px 70px}h1{font-size:34px;margin:0}h2{font-size:18px;margin:0 0 12px}.sub{color:var(--muted);margin:4px 0 28px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.field label{display:block;color:var(--muted);font-size:13px;margin-bottom:6px}input,button,textarea{font:inherit}input[type=text],input[type=number],textarea{width:100%;background:#10101a;color:white;border:1px solid var(--line);border-radius:9px;padding:10px}input[type=file]{width:100%;color:var(--muted)}button{background:var(--accent);color:#151221;border:0;border-radius:10px;padding:11px 17px;font-weight:700;cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}.secondary{background:#29283a;color:white;border:1px solid var(--line)}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.hint{font-size:13px;color:var(--muted)}canvas{max-width:100%;height:auto;border-radius:10px;background:#fff;margin-top:12px}.status{color:var(--good);min-height:24px}.preview{font-size:38px;overflow-wrap:anywhere;min-height:80px;padding:16px;background:#10101a;border-radius:10px;margin-top:12px}.tag{display:inline-block;border:1px solid var(--line);padding:3px 8px;border-radius:99px;color:var(--muted);font-size:12px;margin:3px}.warn{color:#f4c77a}.hidden{display:none}
+</style></head>
+<body><main>
+<h1>Glyph</h1><p class="sub">Turn a sheet of letters into an installable font. Your image stays in your browser.</p>
+<section class="panel">
+<h2>1. Upload your character sheet</h2>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+<p class="hint">Best results: dark, separated characters on a plain light background, arranged in an even grid. Use the grid settings to tell Glyph how the sheet is laid out.</p>
+<canvas id="source" class="hidden"></canvas>
+<div id="imageInfo" class="hint"></div>
+</section>
+<section class="panel">
+<h2>2. Tell it how the sheet is arranged</h2>
+<div class="grid">
+<div class="field"><label for="rows">Rows</label><input id="rows" type="number" min="1" max="20" value="1"></div>
+<div class="field"><label for="cols">Columns</label><input id="cols" type="number" min="1" max="40" value="26"></div>
+<div class="field"><label for="sequence">Characters in reading order</label><input id="sequence" type="text" value="ABCDEFGHIJKLMNOPQRSTUVWXYZ"></div>
+<div class="field"><label for="threshold">Darkness threshold (0–255)</label><input id="threshold" type="number" min="0" max="255" value="170"></div>
+</div>
+<p class="hint">Characters are assigned left-to-right, top-to-bottom. Leave a sequence position blank by using a space. The grid cells should each contain one character.</p>
+<div class="actions"><button id="analyze" disabled>Analyze characters</button></div>
+<div id="analysisStatus" class="status"></div>
+<div id="glyphList"></div>
+</section>
+<section class="panel">
+<h2>3. Generate and preview</h2>
+<div class="field"><label for="fontName">Font name</label><input id="fontName" type="text" value="My Custom Font"></div>
+<div class="field" style="margin-top:12px"><label for="previewText">Preview text</label><textarea id="previewText" rows="2">The quick brown fox jumps over the lazy dog. 0123456789</textarea></div>
+<div class="actions"><button id="generate" disabled>Generate font</button><button id="download" class="secondary" disabled>Download TTF</button></div>
+<div id="fontStatus" class="status"></div><div id="preview" class="preview">Your font preview will appear here.</div>
+<p class="hint warn">Missing characters are approximated by reusing the closest supplied glyph (for example, an O-like shape for Q). This first version does not invent genuinely new letterforms with AI, so review the results before using the font.</p>
+<div id="missing"></div>
+</section>
+<p class="hint">Everything runs locally in this page. The font is assembled from the pixels in your uploaded image; nothing is uploaded to a server.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);let imageLoaded=false,glyphs={},fontBlob=null,fontUrl=null;
+const source=$('source'),ctx=source.getContext('2d',{willReadFrequently:true});
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{source.width=img.naturalWidth;source.height=img.naturalHeight;ctx.drawImage(img,0,0);imageLoaded=true;$('analyze').disabled=false;$('imageInfo').textContent='Loaded '+img.naturalWidth+' × '+img.naturalHeight+' image.';};img.src=URL.createObjectURL(f);});
+function extractCell(r,c,rows,cols,threshold){const x0=Math.floor(c*source.width/cols),x1=Math.floor((c+1)*source.width/cols),y0=Math.floor(r*source.height/rows),y1=Math.floor((r+1)*source.height/rows);const w=x1-x0,h=y1-y0;if(w<2||h<2)return null;const data=ctx.getImageData(x0,y0,w,h).data;let minX=w,minY=h,maxX=-1,maxY=-1;const on=(x,y)=>{const i=(y*w+x)*4;const lum=.299*data[i]+.587*data[i+1]+.114*data[i+2];return data[i+3]>40&&lum<threshold;};for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(on(x,y)){minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}if(maxX<minX)return null;const pad=1,bx=Math.max(0,minX-pad),by=Math.max(0,minY-pad),bw=Math.min(w-bx,maxX-minX+1+pad*2),bh=Math.min(h-by,maxY-minY+1+pad*2);const pixels=[];for(let y=0;y<bh;y++){let row=[];for(let x=0;x<bw;x++)row.push(on(bx+x,by+y));pixels.push(row);}return {pixels,w:bw,h:bh};}
+$('analyze').onclick=()=>{const rows=Math.max(1,Math.min(20,+$('rows').value||1)),cols=Math.max(1,Math.min(40,+$('cols').value||1)),seq=$('sequence').value,th=Math.max(0,Math.min(255,+$('threshold').value||170));glyphs={};let found=0;for(let i=0;i<seq.length&&i<rows*cols;i++){const ch=seq[i];if(ch===' ')continue;const g=extractCell(Math.floor(i/cols),i%cols,rows,cols,th);if(g){glyphs[ch]=g;found++;}}$('analysisStatus').textContent='Detected '+found+' character(s).';$('generate').disabled=found===0;renderGlyphs();};
+function renderGlyphs(){const chars=Object.keys(glyphs);$('glyphList').innerHTML=chars.map(ch=>'<span class="tag">'+escapeHtml(ch)+' · '+glyphs[ch].w+'×'+glyphs[ch].h+'</span>').join('')||'<p class="hint">No characters detected yet.</p>';const all='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,!?;:\'"-–—()[]{}@#$%&*+=/: ';const missing=[...new Set([...all])].filter(c=>c!==' '&&!glyphs[c]);$('missing').innerHTML='<p class="hint">Missing characters to approximate: '+(missing.join(' ')||'None')+'</p>';}
+function escapeHtml(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+const fallbackMap={B:'P',D:'O',G:'C',J:'I',K:'X',M:'N',Q:'O',R:'P',S:'C',U:'V',W:'V',Y:'V',Z:'N',b:'h',d:'a',f:'t',g:'a',j:'i',k:'h',m:'n',p:'b',q:'p',r:'n',s:'c',u:'n',w:'v',y:'v',z:'n',0:'O',1:'I',2:'Z',3:'B',4:'A',5:'S',6:'G',7:'T',8:'B',9:'g'};
+function nearest(ch){const candidates=[fallbackMap[ch],ch.toUpperCase(),ch.toLowerCase(),'O','I','A'];for(const c of candidates)if(c&&glyphs[c])return glyphs[c];return Object.values(glyphs)[0];}
+function glyphPath(g){const p=new opentype.Path(),scale=Math.min(700/g.w,700/g.h),ox=0,oy=0;for(let y=0;y<g.h;y++){let x=0;while(x<g.w){if(!g.pixels[y][x]){x++;continue;}let start=x;while(x<g.w&&g.pixels[y][x])x++;const x1=Math.round((ox+start*scale)),x2=Math.round((ox+x*scale)),y1=Math.round(oy+700-(y+1)*scale),y2=Math.round(oy+700-y*scale);p.moveTo(x1,y1);p.lineTo(x2,y1);p.lineTo(x2,y2);p.lineTo(x1,y2);p.close();}}return {path:p,scale};}
+$('generate').onclick=()=>{try{if(!window.opentype)throw Error('Font library did not load. Check your internet connection and refresh.');const name=$('fontName').value.trim()||'My Custom Font';const chars=[...new Set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,!?;:\'"-–—()[]{}@#$%&*+=/:')];const notFound=[];const built=[];const notdef=new opentype.Glyph({name:'.notdef',unicode:0,advanceWidth:600,path:new opentype.Path()});built.push(notdef);for(const ch of chars){let g=glyphs[ch],guessed=false;if(ch===' '){built.push(new opentype.Glyph({name:'space',unicode:32,advanceWidth:330,path:new opentype.Path()}));continue;}if(!g){g=nearest(ch);guessed=true;notFound.push(ch);}if(!g)continue;const {path,scale}=glyphPath(g);const advance=Math.max(300,Math.min(1000,Math.round(g.w*scale+90)));built.push(new opentype.Glyph({name:'uni'+ch.codePointAt(0).toString(16).toUpperCase(),unicode:ch.codePointAt(0),advanceWidth:advance,path}));}const font=new opentype.Font({familyName:name,styleName:'Regular',unitsPerEm:1000,ascender:850,descender:-150,glyphs:built});const bytes=font.toArrayBuffer();fontBlob=new Blob([bytes],{type:'font/ttf'});if(fontUrl)URL.revokeObjectURL(fontUrl);fontUrl=URL.createObjectURL(fontBlob);const face=new FontFace('GeneratedGlyph','url('+fontUrl+')');face.load().then(f=>{document.fonts.add(f);$('preview').style.fontFamily='GeneratedGlyph';$('preview').textContent=$('previewText').value;$('fontStatus').textContent='Font generated! '+built.length+' glyph slots created.';$('download').disabled=false;});$('previewText').oninput=()=>$('preview').textContent=$('previewText').value;}catch(e){$('fontStatus').textContent='Could not generate font: '+e.message;}};
+$('download').onclick=()=>{if(!fontBlob)return;const a=document.createElement('a');a.href=fontUrl;a.download=(($('fontName').value.trim()||'custom-font').replace(/[^a-z0-9_-]+/gi,'-'))+'.ttf';a.click();};
+</script></body></html>
